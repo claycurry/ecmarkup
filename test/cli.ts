@@ -49,6 +49,33 @@ describe('ecmarkup#cli', { timeout: 4000 }, () => {
       `Expected minified (${minified.length}) to be smaller than unminified (${unminified.length})`,
     );
   });
+
+  it('--virtualize exits cleanly and logs stub output', () => {
+    const result = execSync(
+      `${execPath} ./bin/ecmarkup.js --virtualize test/baselines/sources/example.html`,
+      { encoding: 'utf8' },
+    );
+    assert(result.includes('[virtualize] stub'), 'Expected virtualize stub log in stdout');
+    assert(result.includes('generated file(s)'), 'Expected file summary in stdout');
+    assert(
+      result.includes('no transformations applied'),
+      'Expected stub to report no transformations',
+    );
+  });
+
+  it('--virtualize produces the same HTML output as without it', () => {
+    const without = execSync(
+      `${execPath} ./bin/ecmarkup.js test/baselines/sources/example.html`,
+      { encoding: 'utf8' },
+    );
+    const withFlag = execSync(
+      `${execPath} ./bin/ecmarkup.js --virtualize test/baselines/sources/example.html`,
+      { encoding: 'utf8' },
+    );
+    const htmlWithout = without.replace(/\[virtualize\].*\n/g, '');
+    const htmlWith = withFlag.replace(/\[virtualize\].*\n/g, '');
+    assert.strictEqual(htmlWith, htmlWithout, 'Stub should not alter HTML output');
+  });
 });
 
 describe('emu-format --check', { timeout: 4000 }, () => {

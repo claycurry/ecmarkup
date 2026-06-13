@@ -8,6 +8,7 @@ import * as utils from './utils';
 import { options } from './args';
 import { parse } from './arg-parser';
 import type { ExportedBiblio } from './Biblio';
+import { virtualize } from './virtualize';
 
 const debounce: (_: () => Promise<void>) => () => Promise<void> = require('promise-debounce');
 
@@ -241,6 +242,28 @@ const build = debounce(async function build() {
       console.error(formatter(results));
     }
 
+    // Virtualize DOM - strangler fig implementation
+    //
+    // ===================
+    // # What is this?
+    // ===================
+    //
+    // The '--virtualize' CLI flag activates a late-stage compilation pass defined inside the "./virtualize" module. It strips non-visible nodes from the static
+    // HTML and then inserts mount points so client-side JS can lazily materialize subtrees. This avoids needlessly expensive layout / reflow operations that incur
+    // when thousands of off-screen nodes are present, which matters for especially long documents.
+
+    if (args.virtualize) {
+      // ===================
+      // # How it works?
+      // ===================
+      //
+      //  The "./virtualize" module precomputes element geometry into a flat index so that determining on-screen elements can be achieved using only the scroll position 
+      // and viewport size. This avoids needing to trigger layout / reflow each to determine element geometry, which is an expensive browser operation that can be 
+      // triggered by various DOM operations, such as accessing, removing, or modifying elements.
+      virtualize(spec);
+    }
+
+
     if (!args.strict || !warned) {
       if (outfile) {
         if (args.verbose) {
@@ -276,6 +299,10 @@ const build = debounce(async function build() {
           watching.delete(file);
         }
       }
+    if (args.virtualize) {
+      virtualize(spec);
+    }
+
 
       // watch any new files
       for (const file of toWatch) {

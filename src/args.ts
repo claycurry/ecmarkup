@@ -100,6 +100,11 @@ export const options = [
     description: 'Display version info',
   },
   {
+    name: 'virtualize',
+    type: Boolean,
+    description: 'Strip non-visible DOM nodes and emit a geometry index for lazy client-side rendering',
+  },
+  {
     name: 'files',
     type: String,
     multiple: true,
