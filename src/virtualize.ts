@@ -23,6 +23,26 @@ function logSummary(files: Map<string | null, string | Buffer>): void {
   console.log('[virtualize] output: no transformations applied (stub)');
 }
 
+export function extractHtmlFiles(files: Map<string | null, string | Buffer>): [string, string | Buffer][] {
+  return [...files.entries()]
+    .filter((entry): entry is [string, string | Buffer] => entry[0] !== null && entry[0].endsWith('.html'));
+}
+
+function logHtmlFilesToVirtualize(htmlFiles: [string, string | Buffer][]): void {
+  if (htmlFiles.length === 0) {
+    console.log('[htmlFilesToVirtualize] no HTML files found to virtualize');
+  } else {
+    console.log(`[htmlFilesToVirtualize] identified ${htmlFiles.length} HTML file(s) to virtualize:`);
+    for (const [name] of htmlFiles) {
+      console.log(`[htmlFilesToVirtualize]   ${name}`);
+    }
+  }
+}
+
 export function virtualize(spec: Spec): void {
   logSummary(spec.generatedFiles);
+  
+  
+  const htmlFilesToVirtualize = extractHtmlFiles(spec.generatedFiles);
+  logHtmlFilesToVirtualize(htmlFilesToVirtualize);
 }
