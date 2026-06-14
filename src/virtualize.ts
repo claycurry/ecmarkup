@@ -1,4 +1,5 @@
 import type Spec from './Spec';
+import * as path from 'path';
 import { chromium } from 'playwright';
 
 export interface ElementLayout {
@@ -93,6 +94,24 @@ function logHtmlFilesToVirtualize(htmlFiles: [string, string | Buffer][]): void 
   }
 }
 
+export function layoutScriptPath(htmlFilePath: string, outDir: string): string {
+  const rel = path.relative(outDir, htmlFilePath);
+  const parsed = path.parse(rel);
+  const jsRel = path.join('virtual', parsed.dir, parsed.name + '.js');
+  return path.join(outDir, jsRel);
+}
+
+export function generateLayoutScript(layout: ElementLayout[]): string {
+  return `'use strict';\nwindow.__SPEC_LAYOUT__ = ${JSON.stringify(layout)};\n`;
+}
+
+export function injectLayoutScriptTag(html: string, scriptSrc: string): string {
+  const tag = `<script async src="${scriptSrc}"></script>`;
+  const idx = html.lastIndexOf('</body>');
+  if (idx === -1) return html + tag;
+  return html.slice(0, idx) + tag + html.slice(idx);
+}
+
 export async function extractLayoutFromAll(
   htmlFiles: [string, string | Buffer][],
 ): Promise<Map<string, ElementLayout[]>> {
@@ -105,6 +124,30 @@ export async function extractLayoutFromAll(
   return layoutsByFile;
 }
 
+export function injectLayoutsIntoFiles(
+  files: Map<string | null, string | Buffer>,
+  layouts: Map<string, ElementLayout[]>,
+  outDir: string,
+): void {
+  for (const [name, layout] of layouts) {
+    if (layout.length === 0) continue;
+    const content = files.get(name);
+    if (content == null) continue;
+
+    const jsPath = layoutScriptPath(name, outDir);
+    const jsContent = generateLayoutScript(layout);
+    files.set(jsPath, jsContent);
+    console.log(`[virtualize] wrote ${jsPath} (${layout.length} elements)`);
+
+    const htmlDir = path.dirname(name);
+    const scriptSrc = path.relative(htmlDir, jsPath);
+    const html = typeof content === 'string' ? content : content.toString('utf-8');
+    const updated = injectLayoutScriptTag(html, scriptSrc);
+    files.set(name, updated);
+    console.log(`[virtualize] injected <script async src="${scriptSrc}"> into ${name}`);
+  }
+}
+
 export async function virtualize(spec: Spec): Promise<void> {
   logSummary(spec.generatedFiles);
 
@@ -112,4 +155,11 @@ export async function virtualize(spec: Spec): Promise<void> {
   logHtmlFilesToVirtualize(htmlFilesToVirtualize);
 
   const layouts = await extractLayoutFromAll(htmlFilesToVirtualize);
+
+  const outDir = spec.opts.outfile
+    ? spec.opts.multipage
+      ? spec.opts.outfile
+      : path.dirname(spec.opts.outfile)
+    : process.cwd();
+  injectLayoutsIntoFiles(spec.generatedFiles, layouts, outDir);
 }

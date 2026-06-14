@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { extractHtmlFiles, extractLayout, extractLayoutFromAll } from '../lib/virtualize.js';
+import { extractHtmlFiles, extractLayout, extractLayoutFromAll, layoutScriptPath, generateLayoutScript, injectLayoutScriptTag, injectLayoutsIntoFiles } from '../lib/virtualize.js';
+import type { ElementLayout } from '../lib/virtualize.js';
 
 describe('extractHtmlFiles', () => {
   it('extracts only .html entries', () => {
@@ -126,5 +127,123 @@ describe('extractLayoutFromAll', () => {
   it('returns empty map for empty input', async () => {
     const result = await extractLayoutFromAll([]);
     assert.strictEqual(result.size, 0);
+  });
+});
+
+const SAMPLE_LAYOUT: ElementLayout[] = [
+  { tagName: 'div', id: 'spec-container', x: 0, y: 10, width: 800, height: 65 },
+  { tagName: 'section', id: 'sec-intro', x: 0, y: 10, width: 800, height: 65 },
+  { tagName: 'h1', id: '', x: 0, y: 10, width: 800, height: 37 },
+];
+
+describe('layoutScriptPath', () => {
+  it('maps root HTML to virtual/ subdirectory', () => {
+    assert.strictEqual(layoutScriptPath('docs/index.html', 'docs'), 'docs/virtual/index.js');
+  });
+
+  it('maps nested HTML preserving subdirectory structure', () => {
+    assert.strictEqual(layoutScriptPath('docs/multipage/intro.html', 'docs'), 'docs/virtual/multipage/intro.js');
+  });
+});
+
+describe('generateLayoutScript', () => {
+  it('produces a script assigning window.__SPEC_LAYOUT__', () => {
+    const script = generateLayoutScript(SAMPLE_LAYOUT);
+    assert(script.includes('window.__SPEC_LAYOUT__'), 'should assign the global');
+    assert(script.startsWith("'use strict';"), 'should start with use strict');
+  });
+
+  it('round-trips the layout data', () => {
+    const script = generateLayoutScript(SAMPLE_LAYOUT);
+    const match = script.match(/window\.__SPEC_LAYOUT__ = (.+);/);
+    assert(match, 'should contain assignment');
+    const parsed = JSON.parse(match![1]);
+    assert.deepStrictEqual(parsed, SAMPLE_LAYOUT);
+  });
+
+  it('handles special characters in element ids', () => {
+    const layout: ElementLayout[] = [
+      { tagName: 'div', id: 'sec-"quotes"', x: 0, y: 0, width: 100, height: 50 },
+    ];
+    const script = generateLayoutScript(layout);
+    const match = script.match(/window\.__SPEC_LAYOUT__ = (.+);/);
+    assert(match, 'should contain assignment');
+    const parsed = JSON.parse(match![1]);
+    assert.strictEqual(parsed[0].id, 'sec-"quotes"');
+  });
+});
+
+describe('injectLayoutScriptTag', () => {
+  it('injects an async script tag before </body>', () => {
+    const html = '<html><body><p>hello</p></body></html>';
+    const result = injectLayoutScriptTag(html, 'virtual/index.js');
+    assert(result.includes('<script async src="virtual/index.js"></script>'), 'should contain async script tag');
+    assert(result.indexOf('virtual/index.js') < result.indexOf('</body>'), 'script should appear before </body>');
+  });
+
+  it('appends script tag if no </body> exists', () => {
+    const html = '<html><p>no body</p></html>';
+    const result = injectLayoutScriptTag(html, 'virtual/index.js');
+    assert(result.endsWith('</script>'), 'tag appended at end');
+  });
+});
+
+describe('injectLayoutsIntoFiles', () => {
+  it('creates JS file and injects async script tag into HTML', () => {
+    const files = new Map<string | null, string | Buffer>([
+      ['docs/index.html', '<html><body><div id="spec-container"></div></body></html>'],
+      ['docs/style.css', 'body {}'],
+    ]);
+    const layouts = new Map([['docs/index.html', SAMPLE_LAYOUT]]);
+    injectLayoutsIntoFiles(files, layouts, 'docs');
+
+    const jsContent = files.get('docs/virtual/index.js') as string;
+    assert(jsContent, 'should create virtual/index.js');
+    assert(jsContent.includes('window.__SPEC_LAYOUT__'), 'JS file should assign the global');
+
+    const html = files.get('docs/index.html') as string;
+    assert(html.includes('<script async src="virtual/index.js"></script>'), 'HTML should reference the JS file');
+    assert(!html.includes('window.__SPEC_LAYOUT__'), 'HTML should not contain inline layout data');
+
+    assert.strictEqual(files.get('docs/style.css'), 'body {}', 'non-HTML files unchanged');
+  });
+
+  it('handles multipage paths correctly', () => {
+    const files = new Map<string | null, string | Buffer>([
+      ['docs/multipage/intro.html', '<html><body></body></html>'],
+    ]);
+    const layouts = new Map([['docs/multipage/intro.html', SAMPLE_LAYOUT]]);
+    injectLayoutsIntoFiles(files, layouts, 'docs');
+
+    assert(files.has('docs/virtual/multipage/intro.js'), 'should create nested JS file');
+    const html = files.get('docs/multipage/intro.html') as string;
+    assert(html.includes('<script async src="../virtual/multipage/intro.js"></script>'), 'script src should be relative to HTML location');
+  });
+
+  it('skips files with empty layout', () => {
+    const original = '<html><body></body></html>';
+    const files = new Map<string | null, string | Buffer>([['docs/page.html', original]]);
+    const layouts = new Map([['docs/page.html', [] as ElementLayout[]]]);
+    injectLayoutsIntoFiles(files, layouts, 'docs');
+    assert.strictEqual(files.get('docs/page.html'), original, 'should not modify file');
+    assert(!files.has('docs/virtual/page.js'), 'should not create JS file');
+  });
+
+  it('skips layout entries with no matching file', () => {
+    const files = new Map<string | null, string | Buffer>([['docs/a.html', '<html><body></body></html>']]);
+    const layouts = new Map([['docs/missing.html', SAMPLE_LAYOUT]]);
+    injectLayoutsIntoFiles(files, layouts, 'docs');
+    assert(!files.has('docs/virtual/missing.js'), 'should not create JS for missing HTML');
+  });
+
+  it('handles Buffer content in the files map', () => {
+    const files = new Map<string | null, string | Buffer>([
+      ['docs/buf.html', Buffer.from('<html><body></body></html>')],
+    ]);
+    const layouts = new Map([['docs/buf.html', SAMPLE_LAYOUT]]);
+    injectLayoutsIntoFiles(files, layouts, 'docs');
+    assert(files.has('docs/virtual/buf.js'), 'should create JS file');
+    const html = files.get('docs/buf.html') as string;
+    assert(html.includes('script async'), 'should inject script tag');
   });
 });
