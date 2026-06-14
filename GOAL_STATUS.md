@@ -5,8 +5,8 @@
 
 ## Delta (since last review)
 - New: 19 findings
-- Resolved: 10 findings (S1, S2, S5, S6, S12, S13, S14, S15, S16, S17)
-- Unchanged: 9 findings
+- Resolved: 11 findings (S1, S2, S3, S5, S6, S12, S13, S14, S15, S16, S17)
+- Unchanged: 8 findings
 
 ---
 
@@ -20,9 +20,8 @@
 **S2. Output format mismatch — JS global vs. JSON files** — ✅ RESOLVED
 - RFC Phase 2 already updated to use `virtual/<name>.js` async scripts setting `window.__SPEC_LAYOUT__` (flat array of `ElementLayout`). No JSON file or fragment references remain. Resolved alongside S13.
 
-**S3. DOM transform not implemented**
-- RFC Phase 2 says `#spec-container` is replaced with `<div id="virtual-spec-container" data-layout-index="..." data-fragment-index="...">`.
-- Code does not touch `#spec-container` at all. It only injects a `<script async>` tag before `</body>`.
+**S3. DOM transform not implemented** — ✅ RESOLVED (subsumed by S7)
+- Not a contradiction; the container replacement is intended Phase 2 behavior, pending implementation alongside the runtime engine (Phases 3–4). Tracked under S7. Updated description: RFC Phase 2 now uses `data-layout` (not `data-layout-index`/`data-fragment-index`), consistent with S6 (fragments removed) and S13 (JS script format).
 
 **S4. XPath not captured**
 - RFC "Stable Node Identity" says every node is identified by XPath (e.g., `/html/body/div[5]/emu-clause[3]/p[2]`) and defines `VirtualNode {xpath, id, tagName, height}`.
@@ -35,8 +34,8 @@
 - Fragment concept removed from RFC. Design is flat per-element: every element in the layout index is independently mountable. No pre-chunked fragments, no fragment index, no fragment files.
 
 **S7. Phases 2–4 not implemented**
-- Phase 1 (layout extraction): partially implemented — geometry extraction works, but outputs the wrong data model.
-- Phase 2 (build-time transform): not implemented — no container replacement, no fragment emission.
+- Phase 1 (layout extraction): implemented — geometry extraction works with aligned `ElementLayout` data model (S1 resolved).
+- Phase 2 (build-time transform): not implemented — no container replacement (S3 folded here). Layout script emission works; container swap and subtree hiding remain.
 - Phase 3 (runtime visibility engine): not implemented — no `selectProfile`, no `queryRange`, no viewport state tracking.
 - Phase 4 (rendering engine): not implemented — no materialization, no spacers, no mount/unmount.
 
