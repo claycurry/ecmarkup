@@ -242,12 +242,10 @@ const build = debounce(async function build() {
       console.error(formatter(results));
     }
 
-    if (args.virtualize) {
-      await virtualize(spec);
-    }
-
-
     if (!args.strict || !warned) {
+      if (args.virtualize) {
+        await virtualize(spec);
+      }
       if (outfile) {
         if (args.verbose) {
           utils.logVerbose('Writing output...');

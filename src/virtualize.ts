@@ -2,6 +2,7 @@ import type Spec from './Spec';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
+const escape: (_: string) => string = require('html-escape');
 
 export interface ElementLayout {
   index: number;
@@ -22,25 +23,36 @@ async function launchBrowser() {
 }
 
 function evaluateLayout() {
-  function getXPath(el: Element): string {
-    if (el === document.documentElement) return '/html';
+  function xpathSegment(el: Element): string {
+    const tag = el.tagName.toLowerCase();
     const parent = el.parentElement;
-    if (!parent) return '/' + el.tagName.toLowerCase();
+    if (!parent) return '/' + tag;
     const siblings = Array.from(parent.children).filter(c => c.tagName === el.tagName);
     const index = siblings.length > 1 ? `[${siblings.indexOf(el) + 1}]` : '';
-    return getXPath(parent) + '/' + el.tagName.toLowerCase() + index;
+    return '/' + tag + index;
+  }
+  function xpathTo(el: Element): string {
+    const parts: string[] = [];
+    let cur: Element | null = el;
+    while (cur && cur !== document.documentElement) {
+      parts.push(xpathSegment(cur));
+      cur = cur.parentElement;
+    }
+    parts.push('/html');
+    return parts.reverse().join('');
   }
   const container = document.getElementById('spec-container');
   if (!container) return [];
   const results: { index: number; parent: number | null; children: number[]; xpath: string; tagName: string; id: string; x: number; y: number; width: number; height: number }[] = [];
-  const walk = (el: Element, parentIndex: number | null) => {
+  const walk = (el: Element, parentIndex: number | null, parentXPath: string) => {
     const myIndex = results.length;
+    const xpath = parentIndex === null ? xpathTo(el) : parentXPath + xpathSegment(el);
     const rect = el.getBoundingClientRect();
     results.push({
       index: myIndex,
       parent: parentIndex,
       children: [],
-      xpath: getXPath(el),
+      xpath,
       tagName: el.tagName.toLowerCase(),
       id: el.id,
       x: rect.x,
@@ -52,11 +64,28 @@ function evaluateLayout() {
       results[parentIndex].children.push(myIndex);
     }
     for (const child of el.children) {
-      walk(child, myIndex);
+      walk(child, myIndex, xpath);
     }
   };
-  walk(container, null);
+  walk(container, null, '');
   return results;
+}
+
+async function extractLayoutFromPage(browser: import('playwright').Browser, loadPage: (page: import('playwright').Page) => Promise<void>): Promise<ElementLayout[]> {
+  const page = await browser.newPage();
+  try {
+    await page.setViewportSize({ width: 800, height: 600 });
+    await loadPage(page);
+    const results = await page.evaluate(evaluateLayout);
+    if (results.length === 0) {
+      console.error(`[extractLayout] no spec-container found or subtree is empty`);
+    } else {
+      console.error(`[extractLayout] extracted ${results.length} element(s)`);
+    }
+    return results;
+  } finally {
+    await page.close();
+  }
 }
 
 export async function extractLayout(html: string | Buffer, sharedBrowser?: import('playwright').Browser): Promise<ElementLayout[]> {
@@ -64,17 +93,7 @@ export async function extractLayout(html: string | Buffer, sharedBrowser?: impor
   const ownsBrowser = !sharedBrowser;
   const browser = sharedBrowser ?? await launchBrowser();
   try {
-    const page = await browser.newPage();
-    await page.setViewportSize({ width: 800, height: 600 });
-    await page.setContent(content, { waitUntil: 'load' });
-    const results = await page.evaluate(evaluateLayout);
-    await page.close();
-    if (results.length === 0) {
-      console.error(`[extractLayout] no spec-container found or subtree is empty`);
-    } else {
-      console.error(`[extractLayout] extracted ${results.length} element(s)`);
-    }
-    return results;
+    return await extractLayoutFromPage(browser, page => page.setContent(content, { waitUntil: 'load' }));
   } finally {
     if (ownsBrowser) {
       await browser.close();
@@ -84,33 +103,39 @@ export async function extractLayout(html: string | Buffer, sharedBrowser?: impor
 
 export async function extractLayoutFromFile(filePath: string, browser: import('playwright').Browser): Promise<ElementLayout[]> {
   const fileUrl = 'file://' + path.resolve(filePath);
-  const page = await browser.newPage();
-  try {
-    await page.setViewportSize({ width: 800, height: 600 });
-    await page.goto(fileUrl, { waitUntil: 'load' });
-    const results = await page.evaluate(evaluateLayout);
-    if (results.length === 0) {
-      console.error(`[extractLayout] no spec-container found or subtree is empty`);
-    } else {
-      console.error(`[extractLayout] extracted ${results.length} element(s)`);
-    }
-    return results;
-  } finally {
-    await page.close();
-  }
+  return extractLayoutFromPage(browser, page => page.goto(fileUrl, { waitUntil: 'load' }).then(() => {}));
 }
 
-function writeFilesToTempDir(files: Map<string | null, string | Buffer>, outDir: string): string {
+function commonAncestorDir(paths: string[]): string {
+  if (paths.length === 0) return process.cwd();
+  const resolved = paths.map(p => path.resolve(p));
+  const segments = resolved[0].split(path.sep);
+  let depth = segments.length;
+  for (let i = 1; i < resolved.length; i++) {
+    const parts = resolved[i].split(path.sep);
+    depth = Math.min(depth, parts.length);
+    for (let j = 0; j < depth; j++) {
+      if (segments[j] !== parts[j]) {
+        depth = j;
+        break;
+      }
+    }
+  }
+  return segments.slice(0, depth).join(path.sep) || path.sep;
+}
+
+function writeFilesToTempDir(files: Map<string | null, string | Buffer>): { tmpDir: string; baseDir: string } {
+  const filePaths = [...files.keys()].filter((k): k is string => k !== null);
+  const baseDir = commonAncestorDir(filePaths);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ecmarkup-virtualize-'));
   for (const [name, content] of files) {
     if (name == null) continue;
-    const rel = path.relative(outDir, name);
-    if (rel.startsWith('..')) continue;
+    const rel = path.relative(baseDir, path.resolve(name));
     const dest = path.join(tmpDir, rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, content);
   }
-  return tmpDir;
+  return { tmpDir, baseDir };
 }
 
 function totalByteLength(files: Map<string | null, string | Buffer>): number {
@@ -162,7 +187,7 @@ export function generateLayoutScript(layout: ElementLayout[]): string {
 }
 
 export function injectLayoutScriptTag(html: string, scriptSrc: string): string {
-  const tag = `<script async src="${scriptSrc}"></script>`;
+  const tag = `<script async src="${escape(scriptSrc)}"></script>`;
   const idx = html.lastIndexOf('</body>');
   if (idx === -1) return html + tag;
   return html.slice(0, idx) + tag + html.slice(idx);
@@ -180,10 +205,12 @@ export async function extractLayoutFromAll(
   let tmpDir: string | undefined;
   try {
     if (allFiles && outDir) {
-      tmpDir = writeFilesToTempDir(allFiles, outDir);
+      const result = writeFilesToTempDir(allFiles);
+      tmpDir = result.tmpDir;
+      const baseDir = result.baseDir;
       console.error(`[extractLayout] wrote files to ${tmpDir} for styled layout extraction`);
       for (const [name] of htmlFiles) {
-        const rel = path.relative(outDir, name);
+        const rel = path.relative(baseDir, path.resolve(name));
         const tmpFile = path.join(tmpDir, rel);
         const layout = await extractLayoutFromFile(tmpFile, browser);
         console.error(`[virtualize] ${name}: extracted layout for ${layout.length} element(s)`);
