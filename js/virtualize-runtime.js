@@ -80,6 +80,29 @@
       return chain;
     }
 
+    function findInsertionRef(parentIdx, childIdx) {
+      var siblings = elements[parentIdx].children;
+      var myPos = siblings.indexOf(childIdx);
+      var parentEl = parentIdx === 0 ? container : elementPool[parentIdx];
+      for (var s = myPos + 1; s < siblings.length; s++) {
+        var sibIdx = siblings[s];
+        var spacer = spacerMap.get(sibIdx);
+        if (spacer && spacer.parentNode === parentEl) return spacer;
+        var sibEl = elementPool[sibIdx];
+        if (mountedSet.has(sibIdx) && sibEl.parentNode === parentEl) return sibEl;
+      }
+      return null;
+    }
+
+    function insertAtPosition(parentEl, el, parentIdx, childIdx) {
+      var ref = findInsertionRef(parentIdx, childIdx);
+      if (ref) {
+        parentEl.insertBefore(el, ref);
+      } else {
+        parentEl.appendChild(el);
+      }
+    }
+
     function mountElement(idx) {
       if (mountedSet.has(idx)) return;
       var chain = getAncestorChain(idx);
@@ -93,8 +116,8 @@
         if (spacer) {
           parentEl.replaceChild(el, spacer);
           spacerMap.delete(i);
-        } else {
-          parentEl.appendChild(el);
+        } else if (parentIdx !== null) {
+          insertAtPosition(parentEl, el, parentIdx, i);
         }
         mountedSet.add(i);
       }
@@ -147,13 +170,13 @@
     function ensureSpacersForUnmountedChildren() {
       mountedSet.forEach(function(idx) {
         var childIds = elements[idx].children;
+        var parentEl = idx === 0 ? container : elementPool[idx];
         for (var c = 0; c < childIds.length; c++) {
           var childIdx = childIds[c];
           if (!mountedSet.has(childIdx) && !spacerMap.has(childIdx)) {
-            var parentEl = elementPool[idx];
             var spacer = document.createElement('div');
             spacer.style.height = elements[childIdx].height + 'px';
-            parentEl.appendChild(spacer);
+            insertAtPosition(parentEl, spacer, idx, childIdx);
             spacerMap.set(childIdx, spacer);
           }
         }

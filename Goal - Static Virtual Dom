@@ -159,11 +159,13 @@ The emitted document originally contains:
 The virtualization pass rewrites it to:
 
 ```html
-<div
-  id="virtual-spec-container"
-  data-layout="virtual/<name>.js"
-></div>
+<div id="spec-container" data-layout="virtual/<name>.js"></div>
 ```
+
+The `id` stays `spec-container` (not renamed) because 7 CSS selectors in `elements.css`, 3 in `print.css`, and 2 JS references in `menu.js` depend on it. Two signals indicate virtualization state:
+
+* **Build-time**: `data-layout` attribute present on `#spec-container` (configured for virtualization)
+* **Runtime**: `class="virtualized"` added after the engine activates (virtualization is active)
 
 The pass also emits:
 
@@ -171,10 +173,21 @@ The pass also emits:
 /spec/
   index.html
   virtual/
-    <name>.js            ← layout index (async script, sets window.__SPEC_LAYOUT__)
+    <name>.js            ← layout data (async script, sets window.__SPEC_LAYOUT__)
 ```
 
-The layout index is delivered as an external async script. The browser loads and executes the script, populating a global that the runtime engine reads directly. The full `spec-container` subtree is serialized into the HTML but hidden; the runtime mounts individual elements from it as needed.
+The layout script delivers both geometry and content as a single object:
+
+```js
+window.__SPEC_LAYOUT__ = {
+  html: '<div id="spec-container">...full original innerHTML...</div>',
+  elements: [ ...ElementLayout array... ]
+};
+```
+
+The `html` field contains the original `spec-container` outerHTML (captured before emptying). The `elements` field is the `ElementLayout[]` geometry index. The runtime parses `html` via `DOMParser` to create a detached DOM, then moves elements from that DOM into the live `#spec-container` as needed.
+
+A runtime script (`js/virtualize-runtime.js`) is injected inline before `</body>`. It activates when `window.__SPEC_LAYOUT__` is populated.
 
 ---
 

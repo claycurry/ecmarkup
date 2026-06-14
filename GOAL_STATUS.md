@@ -5,8 +5,8 @@
 
 ## Delta (since last review)
 - New: 19 findings
-- Resolved: 12 findings (S1, S2, S3, S4, S5, S6, S12, S13, S14, S15, S16, S17)
-- Unchanged: 7 findings
+- Resolved: 17 findings (S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12, S13, S14, S15, S16, S17)
+- Unchanged: 2 findings (S18, S19)
 
 ---
 
@@ -32,26 +32,25 @@
 **S6. No fragment model** — ✅ RESOLVED
 - Fragment concept removed from RFC. Design is flat per-element: every element in the layout index is independently mountable. No pre-chunked fragments, no fragment index, no fragment files.
 
-**S7. Phases 2–4 not implemented**
-- Phase 1 (layout extraction): implemented — geometry extraction works with aligned `ElementLayout` data model (S1 resolved).
-- Phase 2 (build-time transform): not implemented — no container replacement (S3 folded here). Layout script emission works; container swap and subtree hiding remain.
-- Phase 3 (runtime visibility engine): not implemented — no `selectProfile`, no `queryRange`, no viewport state tracking.
-- Phase 4 (rendering engine): not implemented — no materialization, no spacers, no mount/unmount.
+**S7. Phases 2–4 not implemented** — ✅ RESOLVED
+- Phase 1: layout extraction with `ElementLayout` tree.
+- Phase 2: `transformForVirtualization` empties `#spec-container`, adds `data-layout`, embeds outerHTML in layout JS as `{ html, elements }`, injects runtime script inline.
+- Phase 3: `js/virtualize-runtime.js` builds anchor index (O(1)), sorted-by-Y index, and `queryRange` (O(log n + k)). rAF-throttled scroll/resize listeners.
+- Phase 4: Mount/unmount with position-aware insertion (`insertBefore`), height-preserving spacers, ancestor chain mounting, `hashchange` anchor navigation with pre-mount.
 
-**S8. No runtime script exists**
-- RFC defines `mountVirtualSpec(container, layoutIndexUrl, fragmentIndexUrl)` as the runtime entry point.
-- No runtime JS exists — the emitted `virtual/index.js` is just a data file, not an engine.
+**S8. No runtime script exists** — ✅ RESOLVED
+- `js/virtualize-runtime.js` is the runtime engine. Injected inline by `transformForVirtualization`. Exposes `window.__VIRTUALIZE_ENGINE__` with `queryRange`, `anchorIndex`, `navigateToAnchor`, `updateVisibleSet`.
 
-**S9. No spatial index**
-- RFC specifies `getNode(id)` O(1), `getAnchorTarget(id)` O(1), and `queryRange(top, bottom)` O(log n + k).
-- No index structures exist in code.
+**S9. No spatial index** — ✅ RESOLVED
+- Anchor lookup: `Map<string, number>` built in one pass, O(1).
+- Vertical range query: sorted array + binary search, O(log n + k).
+- Node lookup: direct array index, O(1).
 
-**S10. No anchor navigation handling**
-- RFC "Anchor Navigation" describes resolving `#sec-array-objects` from `anchorIndex`, scrolling to precomputed `rect.top`, and pre-mounting the target region.
-- Code has no anchor index, no scroll interception, no pre-mount logic.
+**S10. No anchor navigation handling** — ✅ RESOLVED
+- `hashchange` listener resolves target from `anchorIndex`, mounts ±1 viewport around target via `queryRange`, calls `scrollIntoView`. Initial `location.hash` handled on activation.
 
-**S11. CLI description is misleading**
-- `src/args.ts:106` says the flag will "Strip non-visible DOM nodes" — it does not strip anything. It only extracts geometry and injects a script tag.
+**S11. CLI description is misleading** — ✅ RESOLVED
+- Updated to: "Virtualize the spec-container subtree: extract layout geometry, embed content in an async script, and mount elements on demand at runtime".
 
 **S12. Watch mode has structural bug** — ✅ RESOLVED
 - Duplicate `virtualize()` call removed from watch block by user.

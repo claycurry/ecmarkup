@@ -565,6 +565,39 @@ describe('runtime visibility engine', () => {
     });
   });
 
+  it('preserves document order across scroll cycles', async () => {
+    await withRuntimePage(async page => {
+      await page.waitForFunction(() => document.getElementById('spec-container')?.classList.contains('virtualized'));
+      const result = await page.evaluate(() => {
+        const engine = (window as any).__VIRTUALIZE_ENGINE__;
+        const container = document.getElementById('spec-container')!;
+        // Clear to cold state
+        while (container.firstChild) container.removeChild(container.firstChild);
+        engine.mountedSet.clear();
+        engine.mountedSet.add(0);
+        engine.spacerMap.clear();
+        // Scroll to bottom — only sec-references visible
+        Object.defineProperty(window, 'scrollY', { value: 1800, writable: true, configurable: true });
+        Object.defineProperty(window, 'innerHeight', { value: 100, writable: true, configurable: true });
+        engine.updateVisibleSet();
+        const afterBottom = Array.from(container.children).map((c: any) => c.id || 'spacer');
+        // Scroll to top — sec-intro visible, sec-references unmounted
+        Object.defineProperty(window, 'scrollY', { value: 0, configurable: true });
+        engine.updateVisibleSet();
+        const afterTop = Array.from(container.children).map((c: any) => c.id || 'spacer');
+        return { afterBottom, afterTop };
+      });
+      // After scrolling to bottom, sec-references should be LAST (it's the 4th child)
+      const refsPos = result.afterBottom.lastIndexOf('sec-references');
+      assert.strictEqual(refsPos, result.afterBottom.length - 1,
+        `sec-references should be last child after bottom scroll. Got: ${result.afterBottom.join(', ')}`);
+      // After scrolling to top, sec-intro should be FIRST
+      const introPos = result.afterTop.indexOf('sec-intro');
+      assert.strictEqual(introPos, 0,
+        `sec-intro should be first child after top scroll. Got: ${result.afterTop.join(', ')}`);
+    });
+  });
+
   it('navigates to anchor by mounting target region', async () => {
     await withRuntimePage(async page => {
       await page.waitForFunction(() => document.getElementById('spec-container')?.classList.contains('virtualized'));
