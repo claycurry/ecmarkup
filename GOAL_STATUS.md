@@ -5,8 +5,8 @@
 
 ## Delta (since last review)
 - New: 19 findings
-- Resolved: 11 findings (S1, S2, S3, S5, S6, S12, S13, S14, S15, S16, S17)
-- Unchanged: 8 findings
+- Resolved: 12 findings (S1, S2, S3, S4, S5, S6, S12, S13, S14, S15, S16, S17)
+- Unchanged: 7 findings
 
 ---
 
@@ -23,9 +23,8 @@
 **S3. DOM transform not implemented** — ✅ RESOLVED (subsumed by S7)
 - Not a contradiction; the container replacement is intended Phase 2 behavior, pending implementation alongside the runtime engine (Phases 3–4). Tracked under S7. Updated description: RFC Phase 2 now uses `data-layout` (not `data-layout-index`/`data-fragment-index`), consistent with S6 (fragments removed) and S13 (JS script format).
 
-**S4. XPath not captured**
-- RFC "Stable Node Identity" says every node is identified by XPath (e.g., `/html/body/div[5]/emu-clause[3]/p[2]`) and defines `VirtualNode {xpath, id, tagName, height}`.
-- Code records `{tagName, id, x, y, width, height}` — no XPath field.
+**S4. XPath not captured** — ✅ RESOLVED
+- `ElementLayout` now includes `xpath` field. `evaluateLayout` computes XPath for every element via recursive `getXPath`. RFC "Element Layout" section documents the field. Tests verify xpath is present and well-formed. Resolved alongside S1.
 
 **S5. No parent-child tree structure** — ✅ RESOLVED
 - `ElementLayout` now includes `index`, `parent` (integer index or null), and `children` (integer index array). Tree built in `evaluateLayout`. Tests verify bidirectional consistency.
