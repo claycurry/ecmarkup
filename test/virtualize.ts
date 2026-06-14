@@ -110,6 +110,41 @@ describe('extractLayout', () => {
     assert(h1 && p, 'should find both h1 and p');
     assert(p.y >= h1.y + h1.height, 'p should be positioned at or below the bottom of h1');
   });
+
+  it('builds parent/children tree structure', async () => {
+    const layout = await extractLayout(SIMPLE_HTML);
+    const container = layout.find(el => el.id === 'spec-container')!;
+    assert.strictEqual(container.parent, null, 'root should have null parent');
+    assert.strictEqual(container.index, 0, 'root should be index 0');
+    assert(container.children.length > 0, 'root should have children');
+
+    const section = layout.find(el => el.id === 'sec-intro')!;
+    assert.strictEqual(section.parent, container.index, 'section parent should be container');
+    assert(container.children.includes(section.index), 'container children should include section');
+
+    const h1 = layout.find(el => el.tagName === 'h1')!;
+    assert.strictEqual(h1.parent, section.index, 'h1 parent should be section');
+    assert(section.children.includes(h1.index), 'section children should include h1');
+
+    for (const el of layout) {
+      assert(typeof el.index === 'number', `${el.tagName} should have numeric index`);
+      if (el.parent !== null) {
+        const parentEl = layout[el.parent];
+        assert(parentEl.children.includes(el.index), `parent of ${el.tagName} should list it as child`);
+      }
+    }
+  });
+
+  it('includes xpath for every element', async () => {
+    const layout = await extractLayout(SIMPLE_HTML);
+    for (const el of layout) {
+      assert(typeof el.xpath === 'string' && el.xpath.length > 0, `${el.tagName} should have an xpath`);
+      assert(el.xpath.startsWith('/html'), `xpath should start with /html, got ${el.xpath}`);
+    }
+    const container = layout.find(el => el.id === 'spec-container');
+    assert(container, 'should find spec-container');
+    assert(container.xpath.includes('div'), 'container xpath should include div');
+  });
 });
 
 describe('extractLayoutFromAll', () => {
@@ -131,9 +166,9 @@ describe('extractLayoutFromAll', () => {
 });
 
 const SAMPLE_LAYOUT: ElementLayout[] = [
-  { tagName: 'div', id: 'spec-container', x: 0, y: 10, width: 800, height: 65 },
-  { tagName: 'section', id: 'sec-intro', x: 0, y: 10, width: 800, height: 65 },
-  { tagName: 'h1', id: '', x: 0, y: 10, width: 800, height: 37 },
+  { index: 0, parent: null, children: [1], xpath: '/html/body/div[5]', tagName: 'div', id: 'spec-container', x: 0, y: 10, width: 800, height: 65 },
+  { index: 1, parent: 0, children: [2], xpath: '/html/body/div[5]/section', tagName: 'section', id: 'sec-intro', x: 0, y: 10, width: 800, height: 65 },
+  { index: 2, parent: 1, children: [], xpath: '/html/body/div[5]/section/h1', tagName: 'h1', id: '', x: 0, y: 10, width: 800, height: 37 },
 ];
 
 describe('layoutScriptPath', () => {
@@ -163,7 +198,7 @@ describe('generateLayoutScript', () => {
 
   it('handles special characters in element ids', () => {
     const layout: ElementLayout[] = [
-      { tagName: 'div', id: 'sec-"quotes"', x: 0, y: 0, width: 100, height: 50 },
+      { index: 0, parent: null, children: [], xpath: '/html/body/div', tagName: 'div', id: 'sec-"quotes"', x: 0, y: 0, width: 100, height: 50 },
     ];
     const script = generateLayoutScript(layout);
     const match = script.match(/window\.__SPEC_LAYOUT__ = (.+);/);
