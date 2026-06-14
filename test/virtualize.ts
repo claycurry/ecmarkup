@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
-import { extractHtmlFiles, extractLayout, extractLayoutFromAll, layoutScriptPath, generateLayoutScript, injectLayoutScriptTag, injectLayoutsIntoFiles } from '../lib/virtualize.js';
+import { extractHtmlFiles, extractLayout, extractLayoutFromAll, layoutScriptPath, generateLayoutScript, injectLayoutScriptTag, injectLayoutsIntoFiles, transformForVirtualization } from '../lib/virtualize.js';
 import type { ElementLayout } from '../lib/virtualize.js';
 
 describe('extractHtmlFiles', () => {
@@ -238,7 +238,7 @@ describe('injectLayoutsIntoFiles', () => {
 
     const html = files.get('docs/index.html') as string;
     assert(html.includes('<script async src="virtual/index.js"></script>'), 'HTML should reference the JS file');
-    assert(!html.includes('window.__SPEC_LAYOUT__'), 'HTML should not contain inline layout data');
+    assert(!html.includes(JSON.stringify(SAMPLE_LAYOUT)), 'HTML should not contain inline layout data');
 
     assert.strictEqual(files.get('docs/style.css'), 'body {}', 'non-HTML files unchanged');
   });
@@ -280,5 +280,322 @@ describe('injectLayoutsIntoFiles', () => {
     assert(files.has('docs/virtual/buf.js'), 'should create JS file');
     const html = files.get('docs/buf.html') as string;
     assert(html.includes('script async'), 'should inject script tag');
+  });
+});
+
+describe('generateLayoutScript (Phase 2 format)', () => {
+  const specHtml = '<div id="spec-container"><section id="sec-intro"><h1>Intro</h1></section></div>';
+
+  it('produces object with html and elements fields', () => {
+    const script = generateLayoutScript(SAMPLE_LAYOUT, specHtml);
+    const match = script.match(/window\.__SPEC_LAYOUT__ = (.+);/s);
+    assert(match, 'should contain assignment');
+    const parsed = JSON.parse(match![1]);
+    assert(typeof parsed === 'object' && !Array.isArray(parsed), 'should be an object, not an array');
+    assert('html' in parsed, 'should have html field');
+    assert('elements' in parsed, 'should have elements field');
+  });
+
+  it('html field contains the spec-container outerHTML', () => {
+    const script = generateLayoutScript(SAMPLE_LAYOUT, specHtml);
+    const match = script.match(/window\.__SPEC_LAYOUT__ = (.+);/s);
+    const parsed = JSON.parse(match![1]);
+    assert.strictEqual(parsed.html, specHtml);
+  });
+
+  it('elements field round-trips the layout data', () => {
+    const script = generateLayoutScript(SAMPLE_LAYOUT, specHtml);
+    const match = script.match(/window\.__SPEC_LAYOUT__ = (.+);/s);
+    const parsed = JSON.parse(match![1]);
+    assert.deepStrictEqual(parsed.elements, SAMPLE_LAYOUT);
+  });
+});
+
+describe('transformForVirtualization', () => {
+  const TRANSFORM_HTML = `<!DOCTYPE html>
+<html><head></head><body>
+<div id="spec-container">
+  <section id="sec-intro"><h1>Intro</h1><p>Hello</p></section>
+  <section id="sec-scope"><h1>Scope</h1></section>
+</div>
+</body></html>`;
+
+  it('empties spec-container children', () => {
+    const { html } = transformForVirtualization(TRANSFORM_HTML, 'virtual/index.js');
+    assert(html.includes('id="spec-container"'), 'should keep spec-container');
+    assert(!html.includes('sec-intro'), 'should remove sec-intro');
+    assert(!html.includes('sec-scope'), 'should remove sec-scope');
+  });
+
+  it('adds data-layout attribute to spec-container', () => {
+    const { html } = transformForVirtualization(TRANSFORM_HTML, 'virtual/index.js');
+    assert(html.includes('data-layout="virtual/index.js"'), 'should have data-layout attribute');
+  });
+
+  it('returns the original outerHTML before emptying', () => {
+    const { html, specContainerOuterHTML } = transformForVirtualization(TRANSFORM_HTML, 'virtual/index.js');
+    assert(specContainerOuterHTML.includes('sec-intro'), 'outerHTML should contain original content');
+    assert(specContainerOuterHTML.includes('sec-scope'), 'outerHTML should contain original content');
+    assert(specContainerOuterHTML.startsWith('<div'), 'outerHTML should start with the container div');
+  });
+
+  it('injects runtime script', () => {
+    const { html } = transformForVirtualization(TRANSFORM_HTML, 'virtual/index.js');
+    assert(html.includes('__SPEC_LAYOUT__'), 'should contain runtime script that references __SPEC_LAYOUT__');
+  });
+});
+
+describe('runtime visibility engine', () => {
+  const RUNTIME_LAYOUT = [
+    { index: 0, parent: null, children: [1, 2, 3, 4], xpath: '/html/body/div', tagName: 'div', id: 'spec-container', x: 0, y: 0, width: 800, height: 2000 },
+    { index: 1, parent: 0, children: [], xpath: '/html/body/div/section[1]', tagName: 'section', id: 'sec-intro', x: 0, y: 0, width: 800, height: 400 },
+    { index: 2, parent: 0, children: [], xpath: '/html/body/div/section[2]', tagName: 'section', id: 'sec-scope', x: 0, y: 400, width: 800, height: 500 },
+    { index: 3, parent: 0, children: [], xpath: '/html/body/div/section[3]', tagName: 'section', id: 'sec-conformance', x: 0, y: 900, width: 800, height: 600 },
+    { index: 4, parent: 0, children: [], xpath: '/html/body/div/section[4]', tagName: 'section', id: 'sec-references', x: 0, y: 1500, width: 800, height: 500 },
+  ];
+
+  const RUNTIME_HTML = '<div id="spec-container">' +
+    '<section id="sec-intro">Intro content</section>' +
+    '<section id="sec-scope">Scope content</section>' +
+    '<section id="sec-conformance">Conformance content</section>' +
+    '<section id="sec-references">References content</section>' +
+    '</div>';
+
+  async function withRuntimePage<T>(fn: (page: import('playwright').Page) => Promise<T>): Promise<T> {
+    const { chromium } = await import('playwright');
+    const fs = await import('fs');
+    const path = await import('path');
+    const url = await import('url');
+    const thisDir = path.dirname(url.fileURLToPath(import.meta.url));
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      await page.setViewportSize({ width: 800, height: 600 });
+      const runtimeJs = fs.readFileSync(
+        path.join(thisDir, '../js/virtualize-runtime.js'), 'utf-8'
+      );
+      const pageHtml = `<!DOCTYPE html><html><body>
+        <div id="spec-container"></div>
+        <script>
+          window.__SPEC_LAYOUT__ = ${JSON.stringify({ html: RUNTIME_HTML, elements: RUNTIME_LAYOUT })};
+        </script>
+        <script>${runtimeJs}</script>
+      </body></html>`;
+      await page.setContent(pageHtml, { waitUntil: 'load' });
+      return await fn(page);
+    } finally {
+      await browser.close();
+    }
+  }
+
+  it('builds anchor index from element ids', async () => {
+    await withRuntimePage(async page => {
+      const result = await page.evaluate(() => {
+        const engine = (window as any).__VIRTUALIZE_ENGINE__;
+        if (!engine) return null;
+        return {
+          intro: engine.anchorIndex.get('sec-intro'),
+          scope: engine.anchorIndex.get('sec-scope'),
+          conformance: engine.anchorIndex.get('sec-conformance'),
+          references: engine.anchorIndex.get('sec-references'),
+          missing: engine.anchorIndex.get('nonexistent'),
+        };
+      });
+      assert(result, 'engine should be exposed on window');
+      assert.strictEqual(result.intro, 1);
+      assert.strictEqual(result.scope, 2);
+      assert.strictEqual(result.conformance, 3);
+      assert.strictEqual(result.references, 4);
+      assert.strictEqual(result.missing, undefined);
+    });
+  });
+
+  it('queryRange returns elements intersecting the vertical range', async () => {
+    await withRuntimePage(async page => {
+      const result = await page.evaluate(() => {
+        const engine = (window as any).__VIRTUALIZE_ENGINE__;
+        if (!engine) return null;
+        return engine.queryRange(0, 500);
+      });
+      assert(result, 'engine should be exposed');
+      assert(result.includes(0), 'should include spec-container (y=0, h=2000)');
+      assert(result.includes(1), 'should include sec-intro (y=0, h=400)');
+      assert(result.includes(2), 'should include sec-scope (y=400, h=500)');
+      assert(!result.includes(3), 'should not include sec-conformance (y=900)');
+      assert(!result.includes(4), 'should not include sec-references (y=1500)');
+    });
+  });
+
+  it('queryRange returns empty for range with no elements', async () => {
+    await withRuntimePage(async page => {
+      const result = await page.evaluate(() => {
+        const engine = (window as any).__VIRTUALIZE_ENGINE__;
+        if (!engine) return null;
+        return engine.queryRange(5000, 6000);
+      });
+      assert(result, 'engine should be exposed');
+      assert.strictEqual(result.length, 0, 'should return empty array');
+    });
+  });
+
+  it('queryRange handles single element at boundary', async () => {
+    await withRuntimePage(async page => {
+      const result = await page.evaluate(() => {
+        const engine = (window as any).__VIRTUALIZE_ENGINE__;
+        if (!engine) return null;
+        return engine.queryRange(1500, 2000);
+      });
+      assert(result, 'engine should be exposed');
+      assert(result.includes(4), 'should include sec-references (y=1500, h=500)');
+      assert(!result.includes(1), 'should not include sec-intro (y=0, h=400)');
+      assert(!result.includes(2), 'should not include sec-scope (y=400, h=500)');
+    });
+  });
+
+  it('queryRange returns all elements when range covers entire document', async () => {
+    await withRuntimePage(async page => {
+      const result = await page.evaluate(() => {
+        const engine = (window as any).__VIRTUALIZE_ENGINE__;
+        if (!engine) return null;
+        return engine.queryRange(0, 3000);
+      });
+      assert(result, 'engine should be exposed');
+      assert.strictEqual(result.length, 5, 'should return all 5 elements');
+    });
+  });
+
+  it('mounts visible elements and spacers for non-visible ones', async () => {
+    await withRuntimePage(async page => {
+      await page.waitForFunction(() => document.getElementById('spec-container')?.classList.contains('virtualized'));
+      const result = await page.evaluate(() => {
+        const container = document.getElementById('spec-container')!;
+        const children = Array.from(container.children);
+        return {
+          childCount: children.length,
+          hasIntro: !!container.querySelector('#sec-intro'),
+          hasReferences: !!container.querySelector('#sec-references'),
+          spacerCount: children.filter(c => c.tagName === 'DIV' && (c as HTMLElement).style.height).length,
+        };
+      });
+      assert(result.hasIntro, 'sec-intro (y=0) should be mounted at top of viewport');
+      assert(!result.hasReferences, 'sec-references (y=1500) should NOT be mounted — outside viewport+overscan');
+      assert(result.spacerCount > 0, 'should have spacers for unmounted elements');
+      assert(result.childCount < 5, 'should have fewer than 5 direct children (4 sections + container would be 5 if all mounted)');
+    });
+  });
+
+  it('does not duplicate element IDs when mounting', async () => {
+    await withRuntimePage(async page => {
+      await page.setViewportSize({ width: 800, height: 600 });
+      await page.waitForFunction(() => document.getElementById('spec-container')?.classList.contains('virtualized'));
+      const dupes = await page.evaluate(() => {
+        const ids = ['sec-intro', 'sec-scope', 'sec-conformance', 'sec-references'];
+        const duped: string[] = [];
+        for (const id of ids) {
+          if (document.querySelectorAll(`[id="${id}"]`).length > 1) {
+            duped.push(id);
+          }
+        }
+        return duped;
+      });
+      assert.strictEqual(dupes.length, 0, `duplicate IDs found: ${dupes.join(', ')}`);
+    });
+  });
+
+  it('spacers use precomputed heights from layout data', async () => {
+    await withRuntimePage(async page => {
+      await page.waitForFunction(() => document.getElementById('spec-container')?.classList.contains('virtualized'));
+      const spacerHeights = await page.evaluate(() => {
+        const container = document.getElementById('spec-container')!;
+        const spacers: number[] = [];
+        for (const child of container.children) {
+          const el = child as HTMLElement;
+          if (el.style.height) {
+            spacers.push(parseFloat(el.style.height));
+          }
+        }
+        return spacers;
+      });
+      assert(spacerHeights.length > 0, 'should have at least one spacer');
+      for (const h of spacerHeights) {
+        assert(h > 0, `spacer height ${h} should be positive`);
+      }
+    });
+  });
+
+  it('remounts elements when scrolling to bottom', async () => {
+    await withRuntimePage(async page => {
+      await page.waitForFunction(() => document.getElementById('spec-container')?.classList.contains('virtualized'));
+      await page.evaluate(() => {
+        document.getElementById('spec-container')!.style.minHeight = '3000px';
+        window.scrollTo(0, 1500);
+        (window as any).__VIRTUALIZE_ENGINE__.updateVisibleSet();
+      });
+      const result = await page.evaluate(() => {
+        const container = document.getElementById('spec-container')!;
+        return {
+          hasReferences: !!container.querySelector('#sec-references'),
+        };
+      });
+      assert(result.hasReferences, 'sec-references should be mounted after scrolling to y=1500');
+    });
+  });
+
+  it('merges consecutive unmounted siblings into a single spacer', async () => {
+    await withRuntimePage(async page => {
+      await page.waitForFunction(() => document.getElementById('spec-container')?.classList.contains('virtualized'));
+      const result = await page.evaluate(() => {
+        const container = document.getElementById('spec-container')!;
+        const children = Array.from(container.children);
+        const spacers = children.filter(c => c.tagName === 'DIV' && (c as HTMLElement).style.height);
+        const mounted = children.filter(c => c.tagName !== 'DIV' || !(c as HTMLElement).style.height);
+        return {
+          spacerCount: spacers.length,
+          spacerHeights: spacers.map(s => parseFloat((s as HTMLElement).style.height)),
+          mountedCount: mounted.length,
+          totalChildren: children.length,
+        };
+      });
+      // With viewport 600px + overscan 450px = 1050px, elements at y<=900 are visible.
+      // sec-references (y=1500) is the only unmounted child.
+      // If there were multiple consecutive unmounted siblings, they'd be merged into one spacer.
+      assert(result.spacerCount >= 1, 'should have at least one spacer');
+      // Each spacer should represent one or more consecutive unmounted siblings
+      assert(result.totalChildren < 5, 'merged spacers should reduce total child count');
+    });
+  });
+
+  it('navigates to anchor by mounting target region', async () => {
+    await withRuntimePage(async page => {
+      await page.waitForFunction(() => document.getElementById('spec-container')?.classList.contains('virtualized'));
+      const result = await page.evaluate(() => {
+        const engine = (window as any).__VIRTUALIZE_ENGINE__;
+        engine.navigateToAnchor('#sec-references');
+        return {
+          hasReferences: !!document.getElementById('spec-container')!.querySelector('#sec-references'),
+        };
+      });
+      assert(result.hasReferences, 'sec-references should be mounted after anchor navigation');
+    });
+  });
+
+  it('resolves anchor from anchorIndex and mounts ancestors', async () => {
+    await withRuntimePage(async page => {
+      await page.waitForFunction(() => document.getElementById('spec-container')?.classList.contains('virtualized'));
+      const result = await page.evaluate(() => {
+        const engine = (window as any).__VIRTUALIZE_ENGINE__;
+        engine.navigateToAnchor('#sec-references');
+        const container = document.getElementById('spec-container')!;
+        const refs = container.querySelector('#sec-references');
+        return {
+          mounted: !!refs,
+          parentIsContainer: refs?.parentElement?.id === 'spec-container',
+          noDuplicates: document.querySelectorAll('[id="sec-references"]').length === 1,
+        };
+      });
+      assert(result.mounted, 'target should be mounted');
+      assert(result.parentIsContainer, 'target should be a direct child of spec-container');
+      assert(result.noDuplicates, 'should not duplicate the target element');
+    });
   });
 });

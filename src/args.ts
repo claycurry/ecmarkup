@@ -102,7 +102,7 @@ export const options = [
   {
     name: 'virtualize',
     type: Boolean,
-    description: 'Strip non-visible DOM nodes and emit a geometry index for lazy client-side rendering',
+    description: 'Virtualize the spec-container subtree: extract layout geometry, embed content in an async script, and mount elements on demand at runtime',
   },
   {
     name: 'files',

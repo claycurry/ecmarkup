@@ -126,7 +126,8 @@ function commonAncestorDir(paths: string[]): string {
 
 function writeFilesToTempDir(files: Map<string | null, string | Buffer>): { tmpDir: string; baseDir: string } {
   const filePaths = [...files.keys()].filter((k): k is string => k !== null);
-  const baseDir = commonAncestorDir(filePaths);
+  const dirPaths = filePaths.map(p => path.dirname(path.resolve(p)));
+  const baseDir = commonAncestorDir(dirPaths);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ecmarkup-virtualize-'));
   for (const [name, content] of files) {
     if (name == null) continue;
@@ -182,7 +183,11 @@ export function layoutScriptPath(htmlFilePath: string, outDir: string): string {
   return path.join(outDir, jsRel);
 }
 
-export function generateLayoutScript(layout: ElementLayout[]): string {
+export function generateLayoutScript(layout: ElementLayout[], specContainerOuterHTML?: string): string {
+  if (specContainerOuterHTML !== undefined) {
+    const data = { html: specContainerOuterHTML, elements: layout };
+    return `'use strict';\nwindow.__SPEC_LAYOUT__ = ${JSON.stringify(data)};\n`;
+  }
   return `'use strict';\nwindow.__SPEC_LAYOUT__ = ${JSON.stringify(layout)};\n`;
 }
 
@@ -191,6 +196,27 @@ export function injectLayoutScriptTag(html: string, scriptSrc: string): string {
   const idx = html.lastIndexOf('</body>');
   if (idx === -1) return html + tag;
   return html.slice(0, idx) + tag + html.slice(idx);
+}
+
+function getRuntimeScript(): string {
+  return fs.readFileSync(path.join(__dirname, '..', 'js', 'virtualize-runtime.js'), 'utf-8');
+}
+
+export function transformForVirtualization(html: string, layoutScriptSrc: string): { html: string; specContainerOuterHTML: string } {
+  const jsdom = require('jsdom');
+  const dom = new jsdom.JSDOM(html);
+  const document = dom.window.document;
+  const container = document.getElementById('spec-container');
+  if (!container) {
+    return { html, specContainerOuterHTML: '' };
+  }
+  const specContainerOuterHTML = container.outerHTML;
+  container.innerHTML = '';
+  container.setAttribute('data-layout', layoutScriptSrc);
+  const runtimeTag = document.createElement('script');
+  runtimeTag.textContent = getRuntimeScript();
+  document.body.appendChild(runtimeTag);
+  return { html: dom.serialize(), specContainerOuterHTML };
 }
 
 export async function extractLayoutFromAll(
@@ -244,16 +270,18 @@ export function injectLayoutsIntoFiles(
     if (content == null) continue;
 
     const jsPath = layoutScriptPath(name, outDir);
-    const jsContent = generateLayoutScript(layout);
-    files.set(jsPath, jsContent);
-    console.error(`[virtualize] wrote ${jsPath} (${layout.length} elements)`);
-
     const htmlDir = path.dirname(name);
     const scriptSrc = path.relative(htmlDir, jsPath).split(path.sep).join('/');
     const html = typeof content === 'string' ? content : content.toString('utf-8');
-    const updated = injectLayoutScriptTag(html, scriptSrc);
+
+    const { html: transformedHtml, specContainerOuterHTML } = transformForVirtualization(html, scriptSrc);
+    const jsContent = generateLayoutScript(layout, specContainerOuterHTML);
+    files.set(jsPath, jsContent);
+    console.error(`[virtualize] wrote ${jsPath} (${layout.length} elements)`);
+
+    const updated = injectLayoutScriptTag(transformedHtml, scriptSrc);
     files.set(name, updated);
-    console.error(`[virtualize] injected <script async src="${scriptSrc}"> into ${name}`);
+    console.error(`[virtualize] transformed and injected layout into ${name}`);
   }
 }
 
