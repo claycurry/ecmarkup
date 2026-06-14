@@ -260,7 +260,7 @@ const build = debounce(async function build() {
       //  The "./virtualize" module precomputes element geometry into a flat index so that determining on-screen elements can be achieved using only the scroll position 
       // and viewport size. This avoids needing to trigger layout / reflow each to determine element geometry, which is an expensive browser operation that can be 
       // triggered by various DOM operations, such as accessing, removing, or modifying elements.
-      virtualize(spec);
+      await virtualize(spec);
     }
 
 
@@ -300,7 +300,7 @@ const build = debounce(async function build() {
         }
       }
     if (args.virtualize) {
-      virtualize(spec);
+      await virtualize(spec);
     }
 
 

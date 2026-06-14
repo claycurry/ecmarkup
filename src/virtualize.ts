@@ -1,4 +1,58 @@
 import type Spec from './Spec';
+import { chromium } from 'playwright';
+
+export interface ElementLayout {
+  tagName: string;
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export async function extractLayout(html: string | Buffer): Promise<ElementLayout[]> {
+  const content = typeof html === 'string' ? html : html.toString('utf-8');
+  console.log(`[extractLayout] launching headless chromium`);
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setViewportSize({ width: 800, height: 600 });
+    await page.setContent(content, { waitUntil: 'load' });
+    const results = await page.evaluate(() => {
+      const container = document.getElementById('spec-container');
+      if (!container) return [];
+      const results: { tagName: string; id: string; x: number; y: number; width: number; height: number }[] = [];
+      const walk = (el: Element) => {
+        const rect = el.getBoundingClientRect();
+        results.push({
+          tagName: el.tagName.toLowerCase(),
+          id: el.id,
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height,
+        });
+        for (const child of el.children) {
+          walk(child);
+        }
+      };
+      walk(container);
+      return results;
+    });
+    if (results.length === 0) {
+      console.log(`[extractLayout] no spec-container found or subtree is empty`);
+    } else {
+      console.log(`[extractLayout] extracted ${results.length} element(s):`);
+      for (const r of results) {
+        console.log(`[extractLayout]   <${r.tagName}${r.id ? ` id="${r.id}"` : ''}> x=${r.x} y=${r.y} w=${r.width} h=${r.height}`);
+      }
+    }
+    return results;
+  } finally {
+    await browser.close();
+    console.log(`[extractLayout] browser closed`);
+  }
+}
 
 function totalByteLength(files: Map<string | null, string | Buffer>): number {
   let total = 0;
@@ -39,10 +93,23 @@ function logHtmlFilesToVirtualize(htmlFiles: [string, string | Buffer][]): void 
   }
 }
 
-export function virtualize(spec: Spec): void {
+export async function extractLayoutFromAll(
+  htmlFiles: [string, string | Buffer][],
+): Promise<Map<string, ElementLayout[]>> {
+  const layoutsByFile = new Map<string, ElementLayout[]>();
+  for (const [name, content] of htmlFiles) {
+    const layout = await extractLayout(content);
+    console.log(`[virtualize] ${name}: extracted layout for ${layout.length} element(s)`);
+    layoutsByFile.set(name, layout);
+  }
+  return layoutsByFile;
+}
+
+export async function virtualize(spec: Spec): Promise<void> {
   logSummary(spec.generatedFiles);
-  
-  
+
   const htmlFilesToVirtualize = extractHtmlFiles(spec.generatedFiles);
   logHtmlFilesToVirtualize(htmlFilesToVirtualize);
+
+  const layouts = await extractLayoutFromAll(htmlFilesToVirtualize);
 }
